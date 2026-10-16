@@ -27,7 +27,8 @@ pi-snap SESSION                      # 完整展示（不指定视图）
 pi-snap SESSION --only user,assistant --exclude thinking,image
 pi-snap SESSION --view trace --max-chars 500 --tail 20
 pi-snap SESSION 128                  # 完整单条记录
-pi-snap SESSION 128 --json           # 原始 JSON
+pi-snap SESSION 128 --json           # 该条原始 JSON
+pi-snap SESSION --view story --json  # 当前视图的结构化 JSON
 ```
 
 `SESSION` 支持会话 ID 前缀、文件名前缀或 JSONL 路径。默认目录为 `~/.pi/agent/sessions`，可用 `--session-dir PATH` 指定。源码运行用 `python3 snap.py` 或 `bash pi-snap`；npm 入口可通过 `PI_SNAP_PYTHON` 指定 Python。
@@ -59,6 +60,23 @@ pi-snap SESSION 128 --json           # 原始 JSON
 
 混合消息可只排除 thinking 而保留正文和调用。仅选后代时保留来源和祖先路径，不带入无关兄弟内容。匹配是结构筛选，不代表执行证明，也不等于脱敏。
 
+## 结构化 JSON 输出
+
+`--json` 是独立的输出格式参数：配合 entry 输出该条原始记录；不指定 entry 时输出当前视图——可与 `--view`、筛选、区间、`--tail` 自由组合——为单个 UTF-8 文档（缩进 2，`ensure_ascii=False`）：
+
+```jsonc
+{
+  "session": { "id": "<会话id>", "date": "<与文本头行同源的日期串>" },
+  "rows": [
+    { "n": 6, "time": "18:40:57", "tags": "type:message > role:user > type:text",
+      "body": "拍平后的正文（不含截断标记）",
+      "truncated": false, "cut": 0, "note": null }
+  ]
+}
+```
+
+rows 与同参数的文本行严格一一对应：`n` 是先于筛选的原始序号（一条多行记录重复同一序号）；`time`/`tags`/`body` 与文本列同源一致；`truncated`/`cut` 描述 `--max-chars` 截断（即 `…(+Nc)` 里的 N）；`note` 是 `[部分时间未知]`/`[时间冲突]` 类附注或 `null`。错误仍走 stderr 加非零退出码，stdout 不会出现半个文档。
+
 ## 类型发现
 
 `pi-snap SESSION --list-types` 列出实际出现的结构路径，每行附可直接复制的限定选择器：
@@ -82,7 +100,7 @@ pi-snap SESSION --all
 - 详情、区间和分叉都可使用序号或原始 ID／唯一前缀。整数优先解释为序号；纯数字原始 ID 用 `id:0532` 消歧。
 - 默认选择文件最后一条记录的 `parentId` 分支并包含会话头。`--all` 保留文件顺序，旁支标记 `~`，不能与记录区间混用。
 - 区间包含起点、不含终点。记录区间先于重排和筛选确定；时间参数须带时区。无效、歧义、重复、旁支或倒序边界会报错。
-- `--tail N` 在筛选后取最后 N 条原始记录，不是输出行数。单条详情保留全文和全部字段，不接受筛选／长度参数；`--json` 仅用于单条记录。
+- `--tail N` 在筛选后取最后 N 条原始记录，不是输出行数。单条详情保留全文和全部字段，不接受筛选／长度参数；配合 entry 的 `--json` 输出该条原始记录。
 - 普通消息优先用消息自身时间，字段缺省时用 Pi 记录时间。预取使用 `details.prefetch.rounds[].messages` 中真实调用／结果的执行时间，不以外层落盘时间替代；完整精度和落盘时间可在详情查看。
 - 延迟预取仅在时间完整、一致且有已知祖先下界时安全前移，不跨用户／系统、上下文或记录区间边界；因此序号可能局部不递增。`--all` 不重排。时间段命中批次中任一事件时保留整条源记录，未知时间不匹配并提示，冲突不猜顺序。
 

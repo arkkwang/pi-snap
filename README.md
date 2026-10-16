@@ -27,7 +27,8 @@ pi-snap SESSION                      # Full compact display (no view)
 pi-snap SESSION --only user,assistant --exclude thinking,image
 pi-snap SESSION --view trace --max-chars 500 --tail 20
 pi-snap SESSION 128                  # Complete individual record
-pi-snap SESSION 128 --json           # Original JSON
+pi-snap SESSION 128 --json           # That record's original JSON
+pi-snap SESSION --view story --json  # Current view as structured JSON
 ```
 
 `SESSION` accepts a session ID prefix, filename prefix, or JSONL path. Sessions default to `~/.pi/agent/sessions`; override with `--session-dir PATH`. Run source with `python3 snap.py` or `bash pi-snap`. Set `PI_SNAP_PYTHON` to choose Python for the npm launcher.
@@ -59,6 +60,23 @@ pi-snap SESSION 128 --json           # Original JSON
 
 A mixed message can exclude thinking while retaining text and calls. Selecting only a descendant preserves its source and ancestor path without unrelated siblings. Structural matching is neither execution evidence nor secret redaction.
 
+## Structured JSON output
+
+`--json` is an independent output format: with an entry it prints that record's original JSON; without one it prints the current view — any `--view`, filters, ranges, `--tail` compose freely — as a single UTF-8 document (indent 2, `ensure_ascii=False`):
+
+```jsonc
+{
+  "session": { "id": "<session id>", "date": "<same date string as the text header>" },
+  "rows": [
+    { "n": 6, "time": "18:40:57", "tags": "type:message > role:user > type:text",
+      "body": "flattened body without the truncation marker",
+      "truncated": false, "cut": 0, "note": null }
+  ]
+}
+```
+
+Rows map 1:1 onto text lines under the same options: `n` is the pre-filter source number (multi-row records repeat it), `time`/`tags`/`body` match the text columns, `truncated`/`cut` describe the `--max-chars` cut, and `note` carries `[部分时间未知]`/`[时间冲突]`-style diagnostics or `null`. Errors keep going to stderr with a nonzero exit; stdout never carries a partial document.
+
 ## Type discovery
 
 `pi-snap SESSION --list-types` lists the structure paths that actually occur, with a copyable qualified selector per line:
@@ -82,7 +100,7 @@ pi-snap SESSION --all
 - Details, ranges, and fork exports accept a number or original ID/unique prefix. Integers mean record numbers; use `id:0532` for a numeric original ID.
 - Default selection follows `parentId` from the file's last record and includes the session header. `--all` keeps file order and marks other branches with `~`; it cannot be combined with record ranges.
 - Ranges include the start and exclude the end. Record bounds are resolved before reordering and filtering; time bounds require a timezone. Invalid, ambiguous, duplicate, off-branch, or reversed bounds fail.
-- `--tail N` selects the last N source records after filtering, not output lines. Entry details retain full text and every field, reject filtering/length options, and support raw `--json`.
+- `--tail N` selects the last N source records after filtering, not output lines. Entry details retain full text and every field, reject filtering/length options, and support `--json` for the raw record.
 - Ordinary messages prefer their own timestamp, falling back to the Pi entry timestamp when absent. Preparation uses actual request/result times in `details.prefetch.rounds[].messages`, never substituting outer persistence time. Full precision and persistence time remain in details.
 - Delayed preparation moves earlier only with complete, consistent timing and a known ancestral lower bound, without crossing user/system, context, or record-window boundaries. Numbers may therefore locally decrease. `--all` never reorders. A time-window match on any batch event retains its source record; unknown times cannot match and produce a warning, while conflicting times do not establish order.
 

@@ -285,8 +285,7 @@ class DialogueTest(CliFixture):
                      ('--tail', '0'), ('--tail', '-1'), ('--max-chars', '-1'),
                      ('--max-chars', '1.5'), ('--only', ''), ('--exclude', 'type:'),
                      ('--only', 'name:read'), ('--view', 'missing'), ('--view',),
-                     ('--list-views', '--view', 'story'), ('--list-views', '--tail', '2'),
-                     ('--json',)]:
+                     ('--list-views', '--view', 'story'), ('--list-views', '--tail', '2')]:
             with self.subTest(args=args):
                 self.assertNotEqual(self.run_cli(*args)[0], 0)
         for args in [('--only', 'assistant'), ('--exclude', 'thinking'), ('--view', 'trace'),
@@ -294,6 +293,16 @@ class DialogueTest(CliFixture):
             self.assertEqual(self.run_cli(*args, with_session=False)[0], 2)
             self.assertEqual(self.run_cli('4', *args)[0], 2)
             self.assertEqual(self.run_cli('3', '--fork', str(Path(self.tmp.name) / 'fork.jsonl'), *args)[0], 2)
+        # --json is an output format: valid with a session (view JSON) or an
+        # entry (raw record); still rejected without a session and with --fork.
+        self.assertEqual(self.run_cli('--json', with_session=False)[0], 2)
+        self.assertEqual(self.run_cli('3', '--json', '--view', 'trace')[0], 2)
+        self.assertEqual(self.run_cli('3', '--fork', str(Path(self.tmp.name) / 'fork.jsonl'), '--json')[0], 2)
+        doc = json.loads(self.ok('--json'))
+        self.assertEqual(doc['session']['id'], 'session')
+        self.assertRegex(doc['session']['date'], r'^\d{4}-\d{2}-\d{2} [+-]\d{4}$')
+        self.assertEqual([row['n'] for row in doc['rows']], numbers(self.ok()))
+        self.assertTrue(all(row['truncated'] for row in doc['rows'] if row['n'] == 3))
         # --trace/--preset are retired: argparse rejects them as unknown flags.
         for retired in (('--trace',), ('--preset', 'tools'), ('--preset', 'trajectory')):
             with self.subTest(retired=retired):

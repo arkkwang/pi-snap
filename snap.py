@@ -686,23 +686,38 @@ def short_time(stamp, ref_date=None):
     return local.strftime("%Y-%m-%d %H:%M:%S" if ref_date and local.date() != ref_date else "%H:%M:%S")
 
 
-def render_record(record, number, width=4, mark="", max_chars=300, clock=None, ref_date=None):
-    clock = record_clock(record) if clock is None else clock
+def record_row_items(record, clock, ref_date):
+    """Per-display-row facts shared by text and JSON output (same source).
+
+    One source record can yield several rows (preparation batches); every row
+    carries the same source number downstream and derives time/tags/body/notes
+    identically, so JSON rows map 1:1 onto text lines.
+    """
     batch_times = clock["times"]
     batch_conflict = clock["preparation"] and batch_times and (
         batch_times != sorted(batch_times) or (clock["persisted"] and max(batch_times) > clock["persisted"]))
     for label, text, when in record_rows(record, clock):
         times = when["times"]
         stamp = min(times) if times else None
-        note = ""
+        notes = []
         if times and (when["missing"] or (clock["preparation"] and clock["missing"])):
-            note = " [部分时间未知]"
+            notes.append("[部分时间未知]")
         if batch_conflict:
-            note += " [时间冲突]"
-        text = one_line(text)
+            notes.append("[时间冲突]")
+        yield {"tags": one_line(label), "body": one_line(text),
+               "time": short_time(stamp, ref_date), "note": " ".join(notes) or None}
+
+
+def render_record(record, number, width=4, mark="", max_chars=300, clock=None, ref_date=None):
+    clock = record_clock(record) if clock is None else clock
+    for item in record_row_items(record, clock, ref_date):
+        text = item["body"]
+        suffix = ""
         if max_chars and len(text) > max_chars:
-            text = text[:max_chars] + f" …(+{len(text) - max_chars}c)"
-        print(f"{mark}[{number:>{width}}] {short_time(stamp, ref_date)} [{one_line(label)}] {text}{note}")
+            suffix = f" …(+{len(text) - max_chars}c)"
+            text = text[:max_chars]
+        note = f" {item['note']}" if item["note"] else ""
+        print(f"{mark}[{number:>{width}}] {item['time']} [{item['tags']}] {text}{suffix}{note}")
 
 
 def record_window(entries, show_all, since=None, before=None,
@@ -729,7 +744,7 @@ def record_window(entries, show_all, since=None, before=None,
 
 
 def render_snapshot(entries, path, show_all, tail, since=None, before=None,
-                    options=None, since_time=None, before_time=None):
+                    options=None, since_time=None, before_time=None, as_json=False):
     selected, branch, root, unknown_times = record_window(
         entries, show_all, since, before, since_time, before_time)
     options = options or resolve_options()
@@ -753,7 +768,24 @@ def render_snapshot(entries, path, show_all, tail, since=None, before=None,
         reference = next((clock["times"][0] for entry in branch
                           if (clock := record_clock(entry))["times"]), None)
     ref_date = reference.astimezone().date() if reference else None
-    date_label = reference.astimezone().strftime(" · %Y-%m-%d %z") if reference else ""
+    date_str = reference.astimezone().strftime("%Y-%m-%d %z") if reference else None
+    if as_json:
+        # Structured twin of the text rows: same numbers, times, tags, bodies
+        # and notes, without the truncation marker. Collected first and printed
+        # once, so a runtime failure cannot leave half a JSON document on stdout.
+        rows = []
+        for record, clock, number in visible:
+            for item in record_row_items(record, clock, ref_date):
+                body = item["body"]
+                truncated = bool(options["max_chars"]) and len(body) > options["max_chars"]
+                rows.append({"n": number, "time": item["time"], "tags": item["tags"],
+                             "body": body, "truncated": truncated,
+                             "cut": len(body) - options["max_chars"] if truncated else 0,
+                             "note": item["note"]})
+        print(json.dumps({"session": {"id": one_line(sid), "date": date_str},
+                          "rows": rows}, ensure_ascii=False, indent=2))
+        return
+    date_label = f" · {date_str}" if date_str else ""
     print(bold("session " + one_line(sid) + date_label))
     width = max(4, len(str(len(entries))))
     on_branch = {id(entry) for entry in branch}
@@ -943,6 +975,7 @@ def main(argv=None):
                "  pi-snap SESSION --list-types         # 实际结构标签路径与可复制选择器\n"
                "  pi-snap SESSION --only user,assistant --exclude thinking,image\n"
                "  pi-snap SESSION --view story --since ID1 --before ID2\n"
+               "  pi-snap SESSION --view story --json      # 视图的结构化 JSON（rows 与文本行一一对应）\n"
                "  pi-snap SESSION ENTRY --json\n"
                "  pi-snap SESSION ENTRY --fork ./retry.jsonl\n\n"
                "类型匹配对象的 type / role / customType，可用 role:user 等限定字段；行首标签链显示真实来源嵌套。\n"
@@ -964,7 +997,7 @@ def main(argv=None):
     ap.add_argument("--since-time", metavar="ISO", help="事件/执行时间起点（包含）；ISO 8601，必须带时区")
     ap.add_argument("--before-time", metavar="ISO", help="事件/执行时间终点（不含）；批次内任一事件命中即保留原记录")
     ap.add_argument("--tail", type=int, metavar="N", help="筛选后最后 N 条原始记录（正整数），不是内容块数")
-    ap.add_argument("--json", action="store_true", help="配合 entry: 输出原始 JSON")
+    ap.add_argument("--json", action="store_true", help="输出格式：配合 entry 输出该条原始 JSON；否则输出当前视图的结构化 JSON（rows 与文本行一一对应）")
     ap.add_argument("--fork", metavar="PATH", help="导出截至 entry(含)的独立 v3 会话；目标必须不存在，不恢复环境")
     args = ap.parse_args(argv)
 
@@ -989,8 +1022,8 @@ def main(argv=None):
             ap.error("--fork 需要指定 session 和 entry id")
         if args.json or display_options or selection_options:
             ap.error("--fork 不能与 --json、视图、筛选、长度或区间参数一起使用")
-    if args.json and not args.entry:
-        ap.error("--json 需要指定 entry id")
+    if args.json and not args.session:
+        ap.error("--json 需要指定 session（视图 JSON）或 entry id（原始记录）")
     if (display_options or selection_options) and not args.session:
         ap.error("视图、筛选、长度与区间参数需要指定 session")
     if args.entry and (display_options or selection_options):
@@ -1057,7 +1090,7 @@ def main(argv=None):
 
     render_snapshot(entries, path, show_all=args.all, tail=args.tail,
                     since=args.since, before=args.before, options=options,
-                    since_time=since_time, before_time=before_time)
+                    since_time=since_time, before_time=before_time, as_json=args.json)
 
 if __name__ == "__main__":
     main()
