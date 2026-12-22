@@ -9,8 +9,9 @@ import unittest
 api = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'snap.py'))
 
 
-def select(record, only=None, exclude=None):
-    options = api['resolve_options'](only=only, exclude=exclude)
+def select(record, only=None, exclude=None, view='full'):
+    # These tests exercise generic selectors; keep their neutral baseline explicit.
+    options = api['resolve_options'](view=view, only=only, exclude=exclude)
     return api['filter_record'](record, options['only'], options['exclude'])
 
 
@@ -89,7 +90,7 @@ class StructureTests(unittest.TestCase):
                 api['parse_selectors']([bad])
 
     def test_views_are_only_configuration_and_overrides_compose(self):
-        self.assertEqual(set(api['VIEWS']), {'story', 'trace'})
+        self.assertEqual(set(api['VIEWS']), {'story', 'trace', 'full'})
         for name, base in api['VIEWS'].items():
             with self.subTest(view=name):
                 self.assertEqual(set(base), {'purpose', 'hidden', 'only', 'exclude', 'max_chars'}
@@ -99,7 +100,10 @@ class StructureTests(unittest.TestCase):
                 self.assertEqual(opts['exclude'], api['parse_selectors'](base['exclude']))
                 self.assertEqual(opts['max_chars'], base['max_chars'])
                 self.assertEqual(opts['require_body'], bool(base.get('require_body')))
-        self.assertEqual(api['resolve_options']()['max_chars'], api['DEFAULT_MAX_CHARS'])
+        default = api['resolve_options']()
+        self.assertEqual(default['only'], api['parse_selectors'](api['VIEWS']['story']['only']))
+        self.assertEqual(default['exclude'], api['parse_selectors'](api['VIEWS']['story']['exclude']))
+        self.assertEqual(default['max_chars'], api['VIEWS']['story']['max_chars'])
         self.assertEqual(api['resolve_options'](max_chars=0)['max_chars'], 0)
         # Unknown view names fail like the CLI instead of silently unfiltering.
         with self.assertRaises(ValueError):

@@ -19,16 +19,17 @@
 ```bash
 npm install -g @arkkwang/pi-snap
 pi-snap                              # 列出最近会话
-pi-snap --list-views                 # 查看两种视图及默认筛选
-pi-snap SESSION --view story         # 通读对话主线，正文完整不截断
+pi-snap --list-views                 # 查看视图及各自默认筛选
+pi-snap SESSION                      # 对话主线（默认 story 视图）
 pi-snap SESSION --view trace         # 对话、调用发起、行为推荐
+pi-snap SESSION --view full          # 当前分支完整内容，不筛选
+pi-snap SESSION --view full --all-branches   # 连回退分支的一切
 pi-snap SESSION --list-types         # 实际结构标签路径与可复制选择器
-pi-snap SESSION                      # 完整展示（不指定视图）
 pi-snap SESSION --only user,assistant --exclude thinking,image
 pi-snap SESSION --view trace --max-chars 500 --tail 20
 pi-snap SESSION 128                  # 完整单条记录
 pi-snap SESSION 128 --json           # 该条原始 JSON
-pi-snap SESSION --view story --json  # 当前视图的结构化 JSON
+pi-snap SESSION --json               # 当前视图的结构化 JSON
 ```
 
 `SESSION` 支持会话 ID 前缀、文件名前缀或 JSONL 路径。默认目录为 `~/.pi/agent/sessions`，可用 `--session-dir PATH` 指定。源码运行用 `python3 snap.py` 或 `bash pi-snap`；npm 入口可通过 `PI_SNAP_PYTHON` 指定 Python。
@@ -45,14 +46,15 @@ pi-snap SESSION --view story --json  # 当前视图的结构化 JSON
 
 ## 视图与筛选
 
-`--view story|trace` 选择视图；不指定 `--view` 时完整展示。视图只是参数组合——选择器、筛选和渲染器与其它入口完全共用：
+`--view` 选择视图，默认 `story`；`--view full` 恢复完整展示。视图只筛内容，且始终从当前分支出发——把记录范围扩到回退分支是 `--all-branches` 的职责，两个轴正交可组合。视图只是参数组合——选择器、筛选和渲染器与其它入口完全共用：
 
 | 视图 | 保留 | 隐藏 | 正文长度 |
 | --- | --- | --- | --- |
 | `story` | 真正的用户与 assistant 正文（含调用前说明） | thinking、工具调用/结果、图片、能力推荐（`capability-prefetch`）、被筛到没有正文的空壳记录 | `0`（不限） |
 | `trace` | 对话、调用发起、行为推荐与提醒 | thinking、工具结果、图片数据 | `300` |
+| `full` | 当前分支全部内容：thinking、调用、结果、图片 | 无 | `300` |
 
-- `story` 保留中途用户纠正，不生成摘要。空壳抑制属于该视图本身：内容块被全部滤掉的消息整条消失，不会留下 `content=[]` 行；不带 `--view` 时自定义 `--only`/`--exclude` 行为不变，仍会显示空壳行。
+- `story` 保留中途用户纠正，不生成摘要。空壳抑制属于该视图本身：内容块被全部滤掉、或只剩空白占位文本（接口在纯工具调用轮吐出的空格块）的消息整条消失，不会留下 `content=[]` 或空正文行；`--view full` 下自定义 `--only`/`--exclude` 仍会显示空壳行。
 - 显式 `--only` 替换视图包含列表，`--exclude` 追加到视图排除项（排除优先），`--max-chars` 覆盖视图长度默认值。
 - `pi-snap --list-views`（无需 session）展示各视图用途、隐藏内容及选择器默认值；视图定义单点维护在 `VIEWS` 配置中。
 
@@ -87,22 +89,22 @@ $.message.content[].type                       type:toolCall
 $.details.prefetch.rounds[].messages[].role    role:toolResult
 ```
 
-数组位置合并为 `[]`；同一路径+选择器只列一次。发现范围默认当前分支（可 `--all`），支持 `--since`/`--before`/`--since-time`/`--before-time`，且先于任何视图与筛选——视图隐藏的类型仍可发现。它与其它参数（视图、筛选、长度、`--tail`、单条、`--json`、`--fork`）组合时明确报错。发现只读结构：不递归解析字符串里的 JSON，不把日志正文当事件；未知插件字段照列不猜含义。
+数组位置合并为 `[]`；同一路径+选择器只列一次。发现范围默认当前分支（可 `--all-branches`），支持 `--since`/`--before`/`--since-time`/`--before-time`，且先于任何视图与筛选——视图隐藏的类型仍可发现。它与其它参数（视图、筛选、长度、`--tail`、单条、`--json`、`--fork`）组合时明确报错。发现只读结构：不递归解析字符串里的 JSON，不把日志正文当事件；未知插件字段照列不猜含义。
 
 ## 定位与时间
 
 ```bash
 pi-snap SESSION --since 128 --before 160
 pi-snap SESSION --since-time 2026-10-13T08:00:00+08:00 --before-time 2026-10-13T08:05:00+08:00
-pi-snap SESSION --all
+pi-snap SESSION --all-branches
 ```
 
 - 详情、区间和分叉都可使用序号或原始 ID／唯一前缀。整数优先解释为序号；纯数字原始 ID 用 `id:0532` 消歧。
-- 默认选择文件最后一条记录的 `parentId` 分支并包含会话头。`--all` 保留文件顺序，旁支标记 `~`，不能与记录区间混用。
+- 默认选择文件最后一条记录的 `parentId` 分支并包含会话头。`--all-branches` 保留文件顺序，旁支标记 `~`，不能与记录区间混用；它只扩记录范围，内容筛选仍归视图（`--view full --all-branches` 才是一切）。
 - 区间包含起点、不含终点。记录区间先于重排和筛选确定；时间参数须带时区。无效、歧义、重复、旁支或倒序边界会报错。
 - `--tail N` 在筛选后取最后 N 条原始记录，不是输出行数。单条详情保留全文和全部字段，不接受筛选／长度参数；配合 entry 的 `--json` 输出该条原始记录。
 - 普通消息优先用消息自身时间，字段缺省时用 Pi 记录时间。预取使用 `details.prefetch.rounds[].messages` 中真实调用／结果的执行时间，不以外层落盘时间替代；完整精度和落盘时间可在详情查看。
-- 延迟预取仅在时间完整、一致且有已知祖先下界时安全前移，不跨用户／系统、上下文或记录区间边界；因此序号可能局部不递增。`--all` 不重排。时间段命中批次中任一事件时保留整条源记录，未知时间不匹配并提示，冲突不猜顺序。
+- 延迟预取仅在时间完整、一致且有已知祖先下界时安全前移，不跨用户／系统、上下文或记录区间边界；因此序号可能局部不递增。`--all-branches` 不重排。时间段命中批次中任一事件时保留整条源记录，未知时间不匹配并提示，冲突不猜顺序。
 
 ## 分叉导出
 
@@ -117,7 +119,7 @@ pi --session ./retry.jsonl
 
 ## 注意与测试
 
-- 默认不按类型隐藏思考、工具结果或图片内容。旧 `--trace` 与 `--preset` 已移除，未知参数按 argparse 标准报错；改用 `--view` 或显式筛选。
+- 默认视图为 `story`；`--view full` 恢复完整展示。旧 `--trace`、`--preset` 与 `--all` 已移除，未知参数按 argparse 标准报错；改用 `--view` 或显式筛选。
 - 读取整个文件后筛选；`--tail` 不减少读取量，单行长度限制不是总输出上限。查看时坏行警告并跳过，导出则拒绝。
 - 通用展示不等于自动理解未来的分支、时间或恢复协议。日志可能含凭据，未落盘内容不可恢复，缺失结果不能证明执行或取消。
 

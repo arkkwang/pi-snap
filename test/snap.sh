@@ -46,8 +46,8 @@ grep -q "2 个会话" <<<"$out" || fail "list: 会话数不对"
 grep -q "看这个文件" <<<"$out" || fail "list: 缺第一会话预览"
 grep -q "aaa11111" <<<"$out" || fail "list: 缺会话 id"
 
-# ── 默认快照: 原始字段、正文与 header 均保留，只有旁支不显示 ──────────────
-out="$(run aaa11111)"
+# ── full 快照: 原始字段、正文与 header 均保留，只有旁支不显示 ──────────────
+out="$(run aaa11111 --view full)"
 for expected in "session $S1" 'provider=anthropic' 'modelId=test-model' \
     '内部思考不应出现' '改用 bash 跑一下' 'path=/tmp/a.py' 'offset=10' \
     'limit=50' 'line1' 'line3' 'cat: /tmp/a.py: No such' '[  10]' \
@@ -56,8 +56,8 @@ for expected in "session $S1" 'provider=anthropic' 'modelId=test-model' \
 done
 grep -q '被回退的消息' <<<"$out" && fail 'snap: 回退分支不应出现'
 
-# 显式筛选才精简；旧 flag 不再存在，argparse 按未知参数拒绝。
-out="$(run aaa11111 --exclude thinking,role:toolResult)"
+# full 上显式筛选才精简；旧 flag 不再存在，argparse 按未知参数拒绝。
+out="$(run aaa11111 --view full --exclude thinking,role:toolResult)"
 grep -q '内部思考不应出现\|line1\|No such file' <<<"$out" && fail 'exclude: 排除子树仍出现'
 grep -q 'path=/tmp/a.py' <<<"$out" || fail 'exclude: 无关调用应保留'
 set +e; out="$(run aaa11111 --trace)"; code=$?; set -e
@@ -65,6 +65,8 @@ set +e; out="$(run aaa11111 --trace)"; code=$?; set -e
 grep -q 'unrecognized arguments' <<<"$out" || fail '--trace: 应报未知参数'
 set +e; run aaa11111 --preset tools >/dev/null 2>&1; code=$?; set -e
 [[ $code == 2 ]] || fail "--preset 已移除，未知参数应退出 2 (实际 $code)"
+set +e; run aaa11111 --all >/dev/null 2>&1; code=$?; set -e
+[[ $code == 2 ]] || fail "--all 已退役为 --all-branches，未知参数应退出 2 (实际 $code)"
 
 # ── 视图: story 通读主线 / trace 跟踪执行 ────────────────────────────────
 out="$(run aaa11111 --view story)"
@@ -77,15 +79,26 @@ out="$(run aaa11111 --view trace)"
 grep -q 'type:message > role:assistant > type:toolCall] → bash' <<<"$out" || fail 'trace: 调用发起缺失'
 grep -q '内部思考不应出现\|No such file or directory' <<<"$out" && fail 'trace: thinking/工具结果应隐藏'
 grep -q '改用 bash 跑一下' <<<"$out" || fail 'trace: 对话缺失'
-# 默认视图仍完整展示(含 thinking 与结果)
+# 默认即 story: 不带 --view 也只保留对话主线
 out="$(run aaa11111)"
-grep -q '内部思考不应出现' <<<"$out" || fail '默认视图: thinking 应完整展示'
-grep -q 'No such file or directory' <<<"$out" || fail '默认视图: 工具结果应完整展示'
+grep -q '内部思考不应出现\|No such file or directory\|读文件然后跑 bash' <<<"$out" \
+    && fail '默认视图: 应等同 story，隐藏 thinking/结果/摘要'
+grep -q '看看这个文件' <<<"$out" || fail '默认视图: 用户正文缺失'
+grep -q '我来读一下。' <<<"$out" || fail '默认视图: 调用前说明缺失'
+# full 与 --all-branches 正交: full 只放开内容筛选，回退分支仍要显式扩
+out="$(run aaa11111 --view full)"
+grep -q '内部思考不应出现' <<<"$out" || fail 'full: thinking 应展示'
+grep -q 'No such file or directory' <<<"$out" || fail 'full: 工具结果应展示'
+grep -q '被回退的消息' <<<"$out" && fail 'full: 回退分支仍不应出现'
+out="$(run aaa11111 --view full --all-branches)"
+grep -q '被回退的消息' <<<"$out" || fail 'full --all-branches: 回退分支应出现'
 
 # ── --list-views / --list-types ──────────────────────────────────────────
 out="$($snap --list-views 2>/dev/null)"
 grep -q 'story' <<<"$out" || fail 'list-views: 缺 story'
 grep -q 'trace' <<<"$out" || fail 'list-views: 缺 trace'
+grep -q 'full' <<<"$out" || fail 'list-views: 缺 full'
+grep -q 'all-branches' <<<"$out" || fail 'list-views: 缺 --all-branches 说明'
 grep -q 'capability-prefetch' <<<"$out" || fail 'list-views: 应说明隐藏内容'
 set +e; run aaa11111 --list-views >/dev/null 2>&1; code=$?; set -e
 [[ $code == 2 ]] || fail 'list-views: 带 session 应报错'
@@ -93,18 +106,18 @@ out="$(run aaa11111 --list-types)"
 grep -q '\$\.message\.content\[\]\.type' <<<"$out" || fail 'list-types: 缺内容块路径'
 grep -q 'type:toolCall' <<<"$out" || fail 'list-types: 缺限定选择器'
 grep -q 'role:toolResult' <<<"$out" || fail 'list-types: 缺消息角色'
-out="$(run aaa11111 --all --list-types)"
-grep -q 'type:message' <<<"$out" || fail 'list-types: --all 应列出全部记录类型'
+out="$(run aaa11111 --all-branches --list-types)"
+grep -q 'type:message' <<<"$out" || fail 'list-types: --all-branches 应列出全部记录类型'
 set +e; run aaa11111 --list-types --view story >/dev/null 2>&1; code=$?; set -e
 [[ $code == 2 ]] || fail 'list-types: 与 view 混用应报错'
 
-# ── --all: 回退条目带 ~ 标记 ────────────────────────────────────────────────
-out="$(run aaa11111 --all)"
-grep -q '~\[   6\].*type:message > role:user' <<<"$out" || fail '--all: 回退条目应带 ~ 标记'
-grep -q '被回退的消息' <<<"$out" || fail '--all: 回退条目正文缺失'
+# ── --all-branches: 回退条目带 ~ 标记 ────────────────────────────────────────────────
+out="$(run aaa11111 --all-branches)"
+grep -q '~\[   6\].*type:message > role:user' <<<"$out" || fail '--all-branches: 回退条目应带 ~ 标记'
+grep -q '被回退的消息' <<<"$out" || fail '--all-branches: 回退条目正文缺失'
 
 # ── --tail 按原始记录计数 ──────────────────────────────────────────────────
-out="$(run aaa11111 --tail 2)"
+out="$(run aaa11111 --view full --tail 2)"
 grep -q '看这个文件' <<<"$out" && fail '--tail: 早于尾部的不应出现'
 grep -q '\[  10\]' <<<"$out" || fail '--tail: 尾部 compact 缺'
 grep -q '\[   9\]' <<<"$out" || fail '--tail: 工具结果计数不应被隐藏'
@@ -391,7 +404,7 @@ assert read[0].chars <= 4096, f"定位读了 {read[0].chars} 字符(全文 {size
 print(f"PASS: 头部后巨大单行只读头部({read[0].chars}c / 全文 {size}c)")
 PY
 
-printf 'PASS: list / snapshot / --all / --tail / entry view / errors / custom dir\n'
+printf 'PASS: list / snapshot / --all-branches / --tail / entry view / errors / custom dir\n'
 printf 'PASS: run-dir layout / header-id lookup / ambiguity paths / copy cmds\n'
 
 # ── system: 默认和详情均保留原文与工具变更 ─────────────────────────
@@ -413,11 +426,11 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
     for e in entries:
         f.write(json.dumps(e, ensure_ascii=False) + "\n")
 PYFIX
-out="$(run "$system_file")"
+out="$(run "$system_file" --view full)"
 for expected in '[   2]' '[   3]' '[   4]' 'toolsAdded' 'toolsRemoved' 'SYSTEM-SECRET正文' '直接字符串正文' '文本块正文'; do
     grep -Fq "$expected" <<<"$out" || fail "system: 默认缺 $expected"
 done
-out="$(run "$system_file" --exclude role:system)"
+out="$(run "$system_file" --view full --exclude role:system)"
 grep -q 'SYSTEM-SECRET\|toolsAdded\|toolsRemoved' <<<"$out" && fail 'system: 显式排除应删除整个消息子树'
 out="$(run "$system_file" sys1)"
 for expected in 'preamble' 'SYSTEM-SECRET正文' '项目规则' '第二行' 'toolsAdded' '通知定义' 'parameters'; do

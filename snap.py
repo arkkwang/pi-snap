@@ -13,13 +13,16 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 # Views are ordinary option bundles. No view-specific rendering paths.
-# story hides machinery rows and keeps full-length bodies for reading;
-# trace keeps dialogue, call requests and behaviour recommendations.
+# story (the default) hides machinery rows and keeps full-length bodies
+# for reading; trace keeps dialogue, call requests and behaviour
+# recommendations; full selects nothing and restores unfiltered display.
+# Record range is a separate axis: --all-branches widens branches, never content.
 DEFAULT_MAX_CHARS = 300
+DEFAULT_VIEW = "story"
 VIEWS = {
     "story": {
         "purpose": "通读对话主线：保留用户与 assistant 的真实正文（含调用前说明），正文默认完整不截断",
-        "hidden": "隐藏 thinking、工具调用/结果、图片、能力推荐（capability-prefetch）与无正文空壳",
+        "hidden": "隐藏 thinking、工具调用/结果、图片、能力推荐（capability-prefetch）与无正文空壳（纯空白占位文本同算）",
         "only": ("role:user", "role:assistant"),
         "exclude": ("type:thinking", "type:toolCall", "role:toolResult",
                     "type:image", "customType:capability-prefetch"),
@@ -32,6 +35,13 @@ VIEWS = {
         "only": ("role:user", "role:assistant", "type:toolCall",
                  "customType:capability-prefetch", "customType:capability-trajectory-warning"),
         "exclude": ("type:thinking", "role:toolResult", "type:image"),
+        "max_chars": DEFAULT_MAX_CHARS,
+    },
+    "full": {
+        "purpose": "完整展示：当前分支不筛选内容类型，thinking、工具调用与结果全部保留",
+        "hidden": "不隐藏内容；回退分支需另加 --all-branches",
+        "only": (),
+        "exclude": (),
         "max_chars": DEFAULT_MAX_CHARS,
     },
 }
@@ -405,11 +415,13 @@ def resolve_options(view=None, only=None, exclude=None, max_chars=None):
     """Compose a view's defaults with explicit overrides into ordinary options.
 
     --only replaces the view inclusion list; --exclude appends to its
-    exclusions; --max-chars overrides its length. Without a view, no filtering.
+    exclusions; --max-chars overrides its length. Without an explicit
+    --view the default view (story) applies; --view full restores
+    unfiltered display.
     """
     if view is None:
-        base = {}
-    elif view in VIEWS:
+        view = DEFAULT_VIEW
+    if view in VIEWS:
         base = VIEWS[view]
     else:
         raise ValueError(f"未知视图 {view!r}；可选: {', '.join(sorted(VIEWS))}")
@@ -585,13 +597,24 @@ def preparation_content(body):
     return result, messages
 
 
+def blank_body_part(part):
+    """A part that renders nothing: whitespace-only text blocks.
+
+    OpenAI-compatible APIs emit such a placeholder before tool calls on
+    prose-less turns; for body purposes it is as empty as a filtered part.
+    """
+    if isinstance(part, dict):
+        return part.get("type") == "text" and not flatten(part.get("text", ""))
+    return not flatten(part)
+
+
 def projected_has_body(record):
     """View-level empty-shell check (story); other records always keep rows.
 
     Only message-shaped records can reduce to an empty content envelope when
-    every part was filtered out. The check belongs to view configuration, so
-    custom --only/--exclude keep composing on top and default/custom views
-    still show their own rows unchanged.
+    every part was filtered out or left blank. The check belongs to view
+    configuration, so custom --only/--exclude keep composing on top and
+    default/custom views still show their own rows unchanged.
     """
     if not isinstance(record, dict):
         return True
@@ -605,7 +628,9 @@ def projected_has_body(record):
     body, prepared = preparation_content(body)
     content = body.get("content", OMIT)
     if isinstance(content, list):
-        return bool(content) or bool(prepared)
+        return bool(prepared) or any(not blank_body_part(part) for part in content)
+    if isinstance(content, str):
+        return bool(flatten(content))
     return True
 
 
@@ -724,7 +749,7 @@ def record_window(entries, show_all, since=None, before=None,
                    since_time=None, before_time=None):
     """Branch/range/time record selection shared by snapshots and discovery."""
     if show_all and (since is not None or before is not None):
-        die("--all 不能与 --since 或 --before 混用，避免跨分支区间")
+        die("--all-branches 不能与 --since 或 --before 混用，避免跨分支区间")
     chain, _ = active_branch(entries)
     root = next((e for e in entries if e.get("type") == "session"), None)
     branch = list(chain)
@@ -881,12 +906,17 @@ def list_sessions(sessions_dir):
 # ── 视图与类型发现 ──────────────────────────────────────────────
 def list_views():
     """Views are documented once here and in VIEWS; no session required."""
-    print(bold("views") + dim(" · pi-snap SESSION --view NAME；不指定 --view 时完整展示"))
+    print(bold("views") + dim(" · pi-snap SESSION --view NAME；视图只筛内容，默认只看当前分支"))
+    print(dim("  默认 story；--view full 不筛内容类型；回退分支需另加 --all-branches"))
     for name, view in VIEWS.items():
         print(f"{bold(name)}  {view['purpose']}；{view['hidden']}")
-        print(dim(f"  --only {','.join(view['only'])}"
-                  f" --exclude {','.join(view['exclude'])}"
-                  f" --max-chars {view['max_chars']}"))
+        parts = []
+        if view["only"]:
+            parts.append(f"--only {','.join(view['only'])}")
+        if view["exclude"]:
+            parts.append(f"--exclude {','.join(view['exclude'])}")
+        parts.append(f"--max-chars {view['max_chars']}")
+        print(dim("  " + "  ".join(parts)))
 
 def discover_types(records):
     """(path, selector) pairs actually present; no plugin semantics guessed.
@@ -966,32 +996,36 @@ def render_entry_full(e, on_branch, as_json, number=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="pi-snap",
+        allow_abbrev=False,
         description="通用 Pi 会话记录读取、筛选与展示。默认紧凑单行，按序号展开完整记录；不修改源会话。",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="示例:\n"
-               "  pi-snap --list-views                 # 查看两种视图及默认筛选\n"
-               "  pi-snap SESSION --view story         # 通读对话主线，正文完整不截断\n"
+               "  pi-snap --list-views                 # 查看视图及各自默认筛选\n"
+               "  pi-snap SESSION                      # 默认 story 视图：通读对话主线，正文完整\n"
                "  pi-snap SESSION --view trace         # 对话、调用发起与行为推荐\n"
+               "  pi-snap SESSION --view full          # 完整展示，不筛选内容类型\n"
                "  pi-snap SESSION --list-types         # 实际结构标签路径与可复制选择器\n"
                "  pi-snap SESSION --only user,assistant --exclude thinking,image\n"
-               "  pi-snap SESSION --view story --since ID1 --before ID2\n"
-               "  pi-snap SESSION --view story --json      # 视图的结构化 JSON（rows 与文本行一一对应）\n"
+               "  pi-snap SESSION --since ID1 --before ID2\n"
+               "  pi-snap SESSION --json                  # 视图的结构化 JSON（rows 与文本行一一对应）\n"
                "  pi-snap SESSION ENTRY --json\n"
                "  pi-snap SESSION ENTRY --fork ./retry.jsonl\n\n"
                "类型匹配对象的 type / role / customType，可用 role:user 等限定字段；行首标签链显示真实来源嵌套。\n"
                "筛选递归作用于嵌套对象；排除优先。视图只是筛选与长度默认值，不足之处可用 --only/--exclude/--max-chars 调整。\n"
+               "记录范围与内容视图正交：--all-branches 只扩分支，--view 只筛内容，可组合（如 --view full --all-branches）。\n"
                "序号先于筛选生成，至少4位右对齐。预取使用执行时间，完整时间在详情中查看。输出未经脱敏。")
     ap.add_argument("session", nargs="?", help="会话头 id / 文件名前缀，或 JSONL 文件路径")
     ap.add_argument("entry", nargs="?", help="记录序号或原始 ID／唯一前缀；纯数字原始 ID 使用 id: 前缀")
     ap.add_argument("--session-dir", metavar="PATH", help="会话根目录（默认 ~/.pi/agent/sessions）")
-    ap.add_argument("--all", action="store_true", help="包含其他分支，保持文件顺序")
+    ap.add_argument("--all-branches", action="store_true",
+                    help="包含回退等其他分支，按文件顺序（只扩记录范围，不改内容筛选）")
     ap.add_argument("--view", choices=sorted(VIEWS), metavar="VIEW",
-                    help="视图 story(通读对话主线) 或 trace(对话/调用发起/行为推荐)；不指定则完整展示")
+                    help="内容视图（只筛内容，默认当前分支）: story(默认，通读对话主线) / trace(对话+调用发起+行为推荐) / full(不筛选内容类型)")
     ap.add_argument("--list-views", action="store_true", help="列出视图名称与说明，不需要 session")
-    ap.add_argument("--list-types", action="store_true", help="列出实际结构标签路径与限定选择器；先于视图/筛选发现，可配 --all 与区间")
+    ap.add_argument("--list-types", action="store_true", help="列出实际结构标签路径与限定选择器；先于视图/筛选发现，可配 --all-branches 与区间")
     ap.add_argument("--only", action="append", metavar="TYPES", help="只选指定类型，逗号分隔，可重复；替换视图 only")
     ap.add_argument("--exclude", action="append", metavar="TYPES", help="排除指定类型及其子树，逗号分隔，可重复；追加到视图 exclude")
-    ap.add_argument("--max-chars", type=int, metavar="N", help="每行正文最多 N 个字符（默认 300，story 为 0 不限）；定位列不截断")
+    ap.add_argument("--max-chars", type=int, metavar="N", help="每行正文最多 N 个字符（story 默认 0 不限，trace/full 默认 300）；定位列不截断")
     ap.add_argument("--since", metavar="REF", help="从当前分支记录序号或原始 ID 开始，包含该记录")
     ap.add_argument("--before", metavar="REF", help="在当前分支记录序号或原始 ID 之前结束，不含该记录")
     ap.add_argument("--since-time", metavar="ISO", help="事件/执行时间起点（包含）；ISO 8601，必须带时区")
@@ -1003,7 +1037,7 @@ def main(argv=None):
 
     display_options = (args.only is not None or args.exclude is not None
                        or args.view is not None or args.max_chars is not None)
-    selection_options = (args.tail is not None or args.all
+    selection_options = (args.tail is not None or args.all_branches
                          or args.since is not None or args.before is not None
                          or args.since_time is not None or args.before_time is not None)
     if args.list_views:
@@ -1032,8 +1066,8 @@ def main(argv=None):
         ap.error("--tail 必须是正整数")
     if args.max_chars is not None and args.max_chars < 0:
         ap.error("--max-chars 必须是非负整数（0 表示不限）")
-    if args.all and (args.since is not None or args.before is not None):
-        ap.error("--all 不能与 --since 或 --before 混用，避免跨分支区间")
+    if args.all_branches and (args.since is not None or args.before is not None):
+        ap.error("--all-branches 不能与 --since 或 --before 混用，避免跨分支区间")
     since_time, before_time = None, None
     if args.since_time is not None:
         since_time = parse_ts(args.since_time)
@@ -1072,11 +1106,11 @@ def main(argv=None):
         die(str(exc))
 
     if args.list_types:
-        selected, _, _, unknown = record_window(entries, args.all, args.since, args.before,
+        selected, _, _, unknown = record_window(entries, args.all_branches, args.since, args.before,
                                                since_time, before_time)
         if unknown:
             print(f"pi-snap: {unknown} 条记录部分或全部时间未知，未知部分不能按时间筛选。", file=sys.stderr)
-        list_types(selected, "全部记录" if args.all else "当前分支")
+        list_types(selected, "全部记录" if args.all_branches else "当前分支")
         return
 
     if args.entry:
@@ -1088,7 +1122,7 @@ def main(argv=None):
                           next(i for i, entry in enumerate(entries, 1) if entry is e))
         return
 
-    render_snapshot(entries, path, show_all=args.all, tail=args.tail,
+    render_snapshot(entries, path, show_all=args.all_branches, tail=args.tail,
                     since=args.since, before=args.before, options=options,
                     since_time=since_time, before_time=before_time, as_json=args.json)
 

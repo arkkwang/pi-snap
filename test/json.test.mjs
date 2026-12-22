@@ -85,15 +85,25 @@ test('view-level --json is one parseable document with session metadata', () => 
   assert.deepEqual(view(fixture(), ['--only', 'customType:nope', '--json']).rows, []);
 });
 
+test('default view is story; full restores unfiltered display', () => {
+  assert.deepEqual(view(fixture(), ['--json']), view(fixture(), ['--json', '--view', 'story']));
+  const fullRows = view(fixture(), ['--json', '--view', 'full']).rows;
+  const fullBodies = fullRows.map(r => r.body).join('\n');
+  for (const text of ['THOUGHT', 'delegate', 'RESULT BODY', 'IMAGE DATA', 'RECOMMENDATION', 'LATE BATCH']) {
+    assert.ok(fullBodies.includes(text), text);
+  }
+  assert.ok(fullRows.some(row => row.tags.includes('future-event')));
+});
+
 test('rows align 1:1 with text lines: count, n, time, tags, body under the same filters', () => {
   const combos = [
-    [[], 300],
+    [[], 0], // default view is story: unlimited bodies, machinery hidden
     [['--view', 'story'], 0],
     [['--view', 'trace'], 300],
     [['--only', 'role:user,role:assistant', '--exclude', 'type:image', '--max-chars', '40'], 40],
     [['--only', 'role:toolResult'], 300],
     [['--tail', '3'], 300],
-    [['--all'], 300],
+    [['--all-branches'], 300],
   ];
   for (const [args, limit] of combos) {
     const doc = view(fixture(), [...args, '--json']);
@@ -115,9 +125,9 @@ test('rows align 1:1 with text lines: count, n, time, tags, body under the same 
 });
 
 test('row numbers are pre-filter source numbers, repeated once per text line', () => {
-  const doc = view(fixture(), ['--only', 'role:toolResult', '--json']);
+  const doc = view(fixture(), ['--view', 'full', '--only', 'role:toolResult', '--json']);
   assert.deepEqual(doc.rows.map(r => r.n), [4, 4, 5, 6]); // not renumbered 1..4
-  const single = view([hostPartial], ['--max-chars', '0', '--json']);
+  const single = view([hostPartial], ['--view', 'full', '--max-chars', '0', '--json']);
   assert.ok(single.rows.length >= 3);
   assert.ok(single.rows.every(r => r.n === 1));
 });
@@ -141,7 +151,7 @@ test('truncated/cut describe the max-chars cut; body keeps the full flattened te
 });
 
 test('notes surface time diagnostics without leaking into the body', () => {
-  const notes = view(fixture(), ['--json', '--max-chars', '0']).rows.filter(r => r.note).map(r => r.note);
+  const notes = view(fixture(), ['--view', 'full', '--json', '--max-chars', '0']).rows.filter(r => r.note).map(r => r.note);
   assert.ok(notes.includes('[部分时间未知]'), notes.join('|'));
   assert.ok(notes.includes('[时间冲突]'), notes.join('|'));
 });
@@ -154,9 +164,9 @@ test('entry --json still returns the raw record unchanged', () => {
 
 test('--json composes with range and time filters like the text view', () => {
   const entries = fixture();
-  const since = view(entries, ['--json', '--since', 'r']);
+  const since = view(entries, ['--view', 'full', '--json', '--since', 'r']);
   assert.ok(since.rows.length > 0 && since.rows.every(r => r.n >= 4));
-  const timed = view(entries, ['--json', '--since-time', '2026-10-13T00:02:30+00:00',
+  const timed = view(entries, ['--view', 'full', '--json', '--since-time', '2026-10-13T00:02:30+00:00',
     '--before-time', '2026-10-13T00:04:30+00:00']);
   // r 有两个 content part；host/conflict 各展开出外层行 + 批次内行。
   assert.deepEqual(timed.rows.map(r => r.n), [4, 4, 5, 5, 5, 5, 6, 6, 6]);

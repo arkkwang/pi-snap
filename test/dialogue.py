@@ -88,8 +88,8 @@ class DialogueTest(CliFixture):
         self.assertIn('session', out)
         self.assertIn(datetime.fromisoformat(self.rows[0]['timestamp'].replace('Z', '+00:00')).astimezone().strftime('%Y-%m-%d'), out)
 
-    def test_default_length_and_full_detail(self):
-        out = self.ok()
+    def test_full_default_length_and_entry_detail(self):
+        out = self.ok('--view', 'full')
         self.assertIn('…(+', out)
         self.assertNotIn('完整正文' * 400, out)
         user_line = next(line for line in row_lines(out) if line.startswith('[   3]'))
@@ -105,12 +105,21 @@ class DialogueTest(CliFixture):
         self.assertEqual(json.loads(self.ok('1', '--json')), self.rows[0])
         self.assertIn('完整正文' * 400, self.ok('3'))
 
+    def test_default_view_is_story(self):
+        out = self.ok()
+        self.assertEqual(out, self.ok('--view', 'story'))
+        self.assertEqual(numbers(out), [3, 4, 7, 10])
+        for hidden in ('THINKING BODY', 'RESULT BODY', 'BASH RESULT', 'SUMMARY BODY', 'OLD BRANCH'):
+            self.assertNotIn(hidden, out)
+        for shown in ('完整正文', 'Follow-up string', 'Final answer'):
+            self.assertIn(shown, out)
+
     def test_stable_numbers_branch_filter_tail_and_append(self):
         out = self.ok('--only', 'role:user')
         self.assertEqual(numbers(out), [3, 7])
         self.assertEqual(numbers(self.ok('--only', 'role:user', '--tail', '1')), [7])
-        self.assertEqual(numbers(self.ok('--all', '--only', 'role:user')), [3, 6, 7])
-        self.assertIn('~[   6]', self.ok('--all'))
+        self.assertEqual(numbers(self.ok('--all-branches', '--only', 'role:user')), [3, 6, 7])
+        self.assertIn('~[   6]', self.ok('--all-branches'))
         self.assertNotIn('asst001', self.ok())
         self.rows.append(msg('appended', 'compact', 'user', 'NEW REQUEST'))
         self.assertEqual(numbers(self.ok('--only', 'role:user')), [3, 7, 12])
@@ -150,25 +159,25 @@ class DialogueTest(CliFixture):
             dict(type='toolCall', id='tc-extra', name='read', arguments={}),
             dict(type='toolCall', id='tc-edit', name='edit', arguments={'newArg': 'FUTURE'}),
         ])
-        out = self.ok('--before', '5', '--only', 'toolCall', '--tail', '1')
+        out = self.ok('--view', 'full', '--before', '5', '--only', 'toolCall', '--tail', '1')
         self.assertEqual(numbers(out), [4, 4, 4])
         self.assertEqual(out.count('→ read'), 2)
         self.assertIn('→ edit', out)
         self.assertIn('newArg=FUTURE', out)
-        self.assertEqual(set(numbers(self.ok('--only', 'toolCall', '--tail', '1'))), {8})
-        self.assertEqual(set(numbers(self.ok('--tail', '2'))), {10, 11})
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--only', 'toolCall', '--tail', '1'))), {8})
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--tail', '2'))), {10, 11})
 
     def test_one_line_body_limit_not_per_string_and_safe_controls(self):
         self.rows = [self.rows[0], msg('one', None, 'user', 'line1\n\nline2\tend\x1b[31m'),
                      msg('two', 'one', 'assistant', [dict(type='toolCall', id='tc', name='new-tool',
                          arguments=dict(first='A' * 40, second='B' * 40, count=123456))])]
-        unlimited = self.ok('--max-chars', '0')
+        unlimited = self.ok('--view', 'full', '--max-chars', '0')
         self.assertEqual(len([line for line in row_lines(unlimited) if ROW.match(line).group(1) != '1']), 2)
         self.assertIn('line1 line2', unlimited)
         self.assertNotIn('\x1b', unlimited)
         self.assertNotIn('\t', unlimited)
         self.assertIn('count=123456', unlimited)
-        clipped = self.ok('--only', 'toolCall', '--max-chars', '20')
+        clipped = self.ok('--view', 'full', '--only', 'toolCall', '--max-chars', '20')
         lines = row_lines(clipped)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith('[   3] '))
@@ -187,7 +196,7 @@ class DialogueTest(CliFixture):
             dict(type='new-block', payload='FUTURE BLOCK', textSignature='UNKNOWN_TEXTSIG',
                  thinkingSignature='UNKNOWN_THINKSIG', signature='UNKNOWN_NATIVE_SIG')], **meta,
             stopReason='aborted', errorMessage='VISIBLE ERROR', futureField='FUTURE FIELD')]
-        out = self.ok('--max-chars', '0')
+        out = self.ok('--view', 'full', '--max-chars', '0')
         for value in ('VISIBLE', 'THOUGHT', 'FUTURE BLOCK', 'futureField=FUTURE FIELD', 'aborted', 'VISIBLE ERROR',
                       'textSignature=UNKNOWN_TEXTSIG', 'thinkingSignature=UNKNOWN_THINKSIG',
                       'signature=UNKNOWN_NATIVE_SIG', 'signature=TEXT_NATIVE_SIG', 'signature=THINK_NATIVE_SIG'):
@@ -203,7 +212,7 @@ class DialogueTest(CliFixture):
         wrapped = msg('wrapped', None, 'assistant', 'BODY', future='INNER')
         wrapped['future'] = 'OUTER'
         self.rows = [self.rows[0], wrapped]
-        out = self.ok('--max-chars', '0')
+        out = self.ok('--view', 'full', '--max-chars', '0')
         self.assertIn('OUTER', out)
         self.assertIn('INNER', out)
         # Entry-level extras are grouped separately from message-level extras.
@@ -215,14 +224,14 @@ class DialogueTest(CliFixture):
         event = dict(type='future_event', role='worker', id='future', parentId=None,
                      model='DOMAIN_MODEL', usage={'projectHours': 5}, content='EVENT')
         self.rows = [self.rows[0], event]
-        out = self.ok('--max-chars', '0')
+        out = self.ok('--view', 'full', '--max-chars', '0')
         for value in ('future_event', 'worker', 'model=DOMAIN_MODEL', 'usage=', 'projectHours', 'EVENT'):
             self.assertIn(value, out)
         self.assertEqual(json.loads(self.ok('2', '--json')), event)
 
     def test_duplicate_raw_id_branch_status_uses_source_identity(self):
         self.rows = [self.rows[0], msg('dup', None, 'user', 'OLD'), msg('dup', None, 'user', 'NEW')]
-        out = self.ok('--all')
+        out = self.ok('--all-branches')
         self.assertIn('~[   2]', out)
         self.assertIn('OLD', out)
         self.assertIn('NEW', out)
@@ -237,7 +246,7 @@ class DialogueTest(CliFixture):
         self.rows = [self.rows[0], dict(type='future-event', id='new', parentId=None,
                     null=None, boolean=False, zero=0, empty=[], payload='LONG' * 200),
                     msg('role', 'new', 'future-role', 'FUTURE ROLE')]
-        out = self.ok()
+        out = self.ok('--view', 'full')
         self.assertIn('[type:future-event]', out)
         self.assertIn('null=null', out)
         self.assertIn('boolean=false', out)
@@ -255,7 +264,7 @@ class DialogueTest(CliFixture):
                 record = msg('partial', 'compact', 'assistant', content,
                              stopReason=reason, errorMessage='Operation interrupted')
                 self.rows = self.rows[:11] + [record]
-                out = self.ok('--tail', '1')
+                out = self.ok('--view', 'full', '--tail', '1')
                 self.assertIn(reason, out)
                 self.assertIn('Operation interrupted', out)
                 self.assertNotIn('未记录结果', out)
@@ -263,25 +272,25 @@ class DialogueTest(CliFixture):
         self.rows = self.rows[:11]
         self.rows[4]['message']['isError'] = True
         self.rows[8]['message']['isError'] = False
-        out = self.ok()
+        out = self.ok('--view', 'full')
         self.assertIn('[type:message > role:toolResult > type:text] ← read', out)
         self.assertIn('isError=true', out)
         self.assertIn('isError=false', out)
 
     def test_ranges_raw_ids_prefixes_and_filtered_boundaries(self):
         expected = {3, 4, 5}
-        self.assertEqual(set(numbers(self.ok('--since', '3', '--before', '7'))), expected)
-        self.assertEqual(set(numbers(self.ok('--since', 'user001', '--before', 'user002'))), expected)
-        self.assertEqual(set(numbers(self.ok('--since', 'comp'))), {11})
-        self.assertEqual(set(numbers(self.ok('--since', '3', '--before', '5', '--only', 'toolCall'))), {4})
-        self.assertEqual(set(numbers(self.ok('--since', '3', '--before', '7', '--tail', '1'))), {5})
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--since', '3', '--before', '7'))), expected)
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--since', 'user001', '--before', 'user002'))), expected)
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--since', 'comp'))), {11})
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--since', '3', '--before', '5', '--only', 'toolCall'))), {4})
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--since', '3', '--before', '7', '--tail', '1'))), {5})
         self.assertEqual(json.loads(self.ok('old001', '--json')), self.rows[5])
         self.assertIn('已回退丢弃', self.ok('6'))
 
     def test_bad_bounds_conflicting_modes_and_retired_flags(self):
         for args in [('--since', 'missing'), ('--before', 'user'), ('--since', '6'),
                      ('--since', 'old001'), ('--since', '7', '--before', '3'),
-                     ('--all', '--since', '3'), ('--all', '--before', '3'),
+                     ('--all-branches', '--since', '3'), ('--all-branches', '--before', '3'), ('--all',),
                      ('--tail', '0'), ('--tail', '-1'), ('--max-chars', '-1'),
                      ('--max-chars', '1.5'), ('--only', ''), ('--exclude', 'type:'),
                      ('--only', 'name:read'), ('--view', 'missing'), ('--view',),
@@ -289,7 +298,7 @@ class DialogueTest(CliFixture):
             with self.subTest(args=args):
                 self.assertNotEqual(self.run_cli(*args)[0], 0)
         for args in [('--only', 'assistant'), ('--exclude', 'thinking'), ('--view', 'trace'),
-                     ('--max-chars', '10'), ('--since', '3'), ('--before', '7'), ('--tail', '2'), ('--all',)]:
+                     ('--max-chars', '10'), ('--since', '3'), ('--before', '7'), ('--tail', '2'), ('--all-branches',)]:
             self.assertEqual(self.run_cli(*args, with_session=False)[0], 2)
             self.assertEqual(self.run_cli('4', *args)[0], 2)
             self.assertEqual(self.run_cli('3', '--fork', str(Path(self.tmp.name) / 'fork.jsonl'), *args)[0], 2)
@@ -298,10 +307,10 @@ class DialogueTest(CliFixture):
         self.assertEqual(self.run_cli('--json', with_session=False)[0], 2)
         self.assertEqual(self.run_cli('3', '--json', '--view', 'trace')[0], 2)
         self.assertEqual(self.run_cli('3', '--fork', str(Path(self.tmp.name) / 'fork.jsonl'), '--json')[0], 2)
-        doc = json.loads(self.ok('--json'))
+        doc = json.loads(self.ok('--view', 'full', '--json'))
         self.assertEqual(doc['session']['id'], 'session')
         self.assertRegex(doc['session']['date'], r'^\d{4}-\d{2}-\d{2} [+-]\d{4}$')
-        self.assertEqual([row['n'] for row in doc['rows']], numbers(self.ok()))
+        self.assertEqual([row['n'] for row in doc['rows']], numbers(self.ok('--view', 'full')))
         self.assertTrue(all(row['truncated'] for row in doc['rows'] if row['n'] == 3))
         # --trace/--preset are retired: argparse rejects them as unknown flags.
         for retired in (('--trace',), ('--preset', 'tools'), ('--preset', 'trajectory')):
@@ -350,7 +359,7 @@ class TimingTests(CliFixture):
         self.rows = timed_fixture()
 
     def test_actual_event_lines_same_source_number_and_full_detail(self):
-        out = self.ok()
+        out = self.ok('--view', 'full')
         self.assertLess(numbers(out).index(4), numbers(out).index(3))
         call = next(line for line in row_lines(out) if line.startswith('[   4] ' + local_time(stamp(1)))
                     and 'role:assistant > type:toolCall]' in line)
@@ -367,19 +376,20 @@ class TimingTests(CliFixture):
         detail = self.ok('host')
         self.assertIn('落盘 ' + stamp(5), detail)
         self.assertIn(stamp(1), detail)
-        self.assertLess(numbers(self.ok('--all')).index(3), numbers(self.ok('--all')).index(4))
+        self.assertLess(numbers(self.ok('--view', 'full', '--all-branches')).index(3),
+                        numbers(self.ok('--view', 'full', '--all-branches')).index(4))
 
     def test_id_ranges_precede_reorder_and_tail_counts_source_records(self):
         self.assertNotIn(4, numbers(self.ok('--before', '3')))
         self.assertNotIn(3, numbers(self.ok('--since', 'host')))
         self.assertEqual(set(numbers(self.ok('--tail', '1'))), {3})
-        self.assertEqual(set(numbers(self.ok('--only', 'customType:capability-prefetch', '--tail', '1'))), {4})
+        self.assertEqual(set(numbers(self.ok('--view', 'full', '--only', 'customType:capability-prefetch', '--tail', '1'))), {4})
 
     def test_unknown_conflicts_and_barriers_do_not_invent_order(self):
         for value in (None, 'bad', 1791849609000):
             self.rows = timed_fixture()
             self.rows[-1]['details']['prefetch']['rounds'][0]['messages'][0]['timestamp'] = value
-            out = self.ok()
+            out = self.ok('--view', 'full')
             self.assertLess(numbers(out).index(3), numbers(out).index(4))
             self.assertIn('时间未知' if value != 1791849609000 else '时间冲突', self.ok('4'))
         for barrier in [dict(type='compaction'), dict(type='context_edit'), dict(type='branch_summary'),
@@ -388,13 +398,13 @@ class TimingTests(CliFixture):
             self.rows = timed_fixture()
             self.rows.insert(-1, dict(barrier, id='barrier', parentId='main', timestamp=stamp(4)))
             self.rows[-1]['parentId'] = 'barrier'
-            out = self.ok()
+            out = self.ok('--view', 'full')
             self.assertLess(numbers(out).index(3), numbers(out).index(5))
 
     def test_filtered_prefetch_call_retains_batch_conflict_and_own_time(self):
         self.rows[-1]['timestamp'] = stamp(4)
         self.rows[-1]['details']['prefetch']['rounds'][0]['messages'][0]['timestamp'] = 1791849609000
-        out = self.ok('--only', 'toolCall')
+        out = self.ok('--view', 'full', '--only', 'toolCall')
         lines = row_lines(out)
         self.assertEqual(len(lines), 1, out)
         self.assertTrue(lines[0].startswith('[   4] ' + local_time(stamp(9))), out)
@@ -402,18 +412,19 @@ class TimingTests(CliFixture):
         self.assertIn('时间冲突', lines[0])
         self.assertNotIn('RECOMMENDATION', out)
         # A conflicting batch remains after the ordinary response in the full view.
-        self.assertLess(numbers(self.ok()).index(3), numbers(self.ok()).index(4))
+        full = self.ok('--view', 'full')
+        self.assertLess(numbers(full).index(3), numbers(full).index(4))
 
     def test_time_windows_actual_events_whole_record_and_timezone(self):
         args = ('--since-time', stamp(1), '--before-time', stamp(3))
-        out = self.ok(*args)
+        out = self.ok('--view', 'full', *args)
         self.assertEqual(set(numbers(out)), {4})
         self.assertIn('RECOMMENDATION', out)
         self.assertIn('RESULT BODY', out)
-        self.assertEqual(out, self.ok('--since-time', '2026-10-13T08:00:01+08:00', '--before-time', '2026-10-13T08:00:03+08:00'))
-        self.assertIn(4, numbers(self.ok('--since-time', stamp(2), '--before-time', stamp(3))))
-        self.assertNotIn(4, numbers(self.ok('--since-time', stamp(4), '--before-time', stamp(6))))
-        self.assertNotIn(4, numbers(self.ok('--since-time', stamp(1), '--before-time', stamp(1))))
+        self.assertEqual(out, self.ok('--view', 'full', '--since-time', '2026-10-13T08:00:01+08:00', '--before-time', '2026-10-13T08:00:03+08:00'))
+        self.assertIn(4, numbers(self.ok('--view', 'full', '--since-time', stamp(2), '--before-time', stamp(3))))
+        self.assertNotIn(4, numbers(self.ok('--view', 'full', '--since-time', stamp(4), '--before-time', stamp(6))))
+        self.assertNotIn(4, numbers(self.ok('--view', 'full', '--since-time', stamp(1), '--before-time', stamp(1))))
         for args in [('--since-time', 'yesterday'), ('--since-time', '2026-10-13T00:00:00'),
                      ('--since-time', stamp(4), '--before-time', stamp(1)), ('4', '--since-time', stamp(0)),
                      ('3', '--fork', str(self.path.parent / 'fork.jsonl'), '--since-time', stamp(0))]:
@@ -423,11 +434,11 @@ class TimingTests(CliFixture):
         for item in self.rows[-1]['details']['prefetch']['rounds'][0]['messages']:
             item.pop('timestamp')
         self.assertIn('执行时间未知', self.ok('4'))
-        unknown_lines = [line for line in row_lines(self.ok())
+        unknown_lines = [line for line in row_lines(self.ok('--view', 'full'))
                         if line.startswith('[   4] ') and 'capability-prefetch > role:' in line]
         self.assertTrue(unknown_lines)
         self.assertTrue(all(line.startswith('[   4] --:--:--') for line in unknown_lines))
-        code, out, err = self.run_cli('--since-time', stamp(0), '--before-time', stamp(9))
+        code, out, err = self.run_cli('--view', 'full', '--since-time', stamp(0), '--before-time', stamp(9))
         self.assertEqual(code, 0, err)
         self.assertNotIn(4, numbers(out))
         self.assertIn('时间未知', err)
@@ -439,7 +450,7 @@ class TimingTests(CliFixture):
         for text in ('REQUEST', 'MAIN RESPONSE', 'RECOMMENDATION', 'skill.md', 'TRAJECTORY WARNING'):
             self.assertIn(text, out)
         self.assertNotIn('RESULT BODY', out)
-        self.assertEqual(out, self.ok('--only', 'role:user,role:assistant,type:toolCall,customType:capability-prefetch,customType:capability-trajectory-warning',
+        self.assertEqual(out, self.ok('--view', 'full', '--only', 'role:user,role:assistant,type:toolCall,customType:capability-prefetch,customType:capability-trajectory-warning',
                                      '--exclude', 'type:thinking,role:toolResult,type:image'))
 
     def test_message_clock_precision_and_cross_day_labels(self):
@@ -492,8 +503,9 @@ class ViewTests(ViewAndDiscoveryFixture):
     def test_list_views_shows_both_views_and_conflicts(self):
         code, out, err = self.run_cli('--list-views', with_session=False)
         self.assertEqual(code, 0, err)
-        for name in ('story', 'trace'):
+        for name in ('story', 'trace', 'full'):
             self.assertIn(name, out)
+        self.assertIn('--all-branches', out)
         for fragment in ('用户与 assistant', '隐藏', 'capability-prefetch', '图片'):
             self.assertIn(fragment, out)
         self.assertIn('--only', out)  # the actual selector defaults are shown too
@@ -513,6 +525,21 @@ class ViewTests(ViewAndDiscoveryFixture):
         user_rows = [line for line in row_lines(out) if 'role:user' in line]
         self.assertTrue(all('type:message > role:user > type:text] ' in line for line in user_rows))
 
+    def test_story_suppresses_blank_placeholder_turns(self):
+        # APIs emit a whitespace-only text part on prose-less tool-call turns;
+        # story treats it as an empty shell, other views keep the evidence.
+        silent = msg('silent', 'asst003', 'assistant', [
+            dict(type='text', text=' '), dict(type='toolCall', id='tc3', name='bash',
+                                              arguments={'command': 'ls'})])
+        self.rows += [silent, msg('blank', 'silent', 'user', [text('  ')])]
+        story = self.ok('--view', 'story')
+        self.assertEqual(numbers(story), [2, 3, 6, 8])
+        self.assertNotIn('""', story)
+        self.assertIn('→ bash command=ls', self.ok('--view', 'trace'))
+        full = self.ok('--view', 'full')
+        self.assertIn('→ bash command=ls', full)
+        self.assertIn('""', full)
+
     def test_story_defaults_to_full_bodies_and_overrides_compose(self):
         long_body = '很长' * 500
         self.rows = [self.rows[0], msg('u', None, 'user', [text(long_body)]),
@@ -527,8 +554,8 @@ class ViewTests(ViewAndDiscoveryFixture):
         self.assertIn(long_body, only_user)
         self.assertNotIn('回复正文', only_user)
         self.assertIn('回复正文', self.ok('--view', 'story', '--only', 'role:assistant'))
-        # Custom filters without a view keep showing empty envelopes.
-        custom = self.ok('--only', 'role:user,role:assistant',
+        # On full, custom filters keep showing empty envelopes.
+        custom = self.ok('--view', 'full', '--only', 'role:user,role:assistant',
                          '--exclude', 'type:thinking,type:toolCall,type:text')
         self.assertIn('content=[]', custom)
 
@@ -567,7 +594,7 @@ class ListTypesTests(ViewAndDiscoveryFixture):
                          ('$.details.prefetch.rounds[].messages[].content[].type', 'type:toolCall')):
             self.assertIn(expected, pairs)
         # A listed qualified selector really selects the subtree it came from.
-        picked = self.ok('--only', 'type:toolCall', '--tail', '1')
+        picked = self.ok('--view', 'full', '--only', 'type:toolCall', '--tail', '1')
         self.assertIn('→ bash command=echo hi', picked)
         # Prose stays prose: the recommendation text never becomes an event tag.
         self.assertNotIn('RECOMMENDATION', out)
@@ -578,7 +605,7 @@ class ListTypesTests(ViewAndDiscoveryFixture):
             msg('user003', 'asst003', 'user', [text('当前分支新消息')])]
         branch = self.ok('--list-types')
         self.assertNotIn('type:legacy-block', branch)
-        self.assertIn('type:legacy-block', self.ok('--all', '--list-types'))
+        self.assertIn('type:legacy-block', self.ok('--all-branches', '--list-types'))
         self.assertNotIn('role:user', self.ok('--list-types', '--since', '3', '--before', '3'))
         self.assertIn('role:toolResult', self.ok('--list-types', '--since', 'host', '--before', 'user002'))
         self.assertIn('role:user', self.ok('--list-types', '--since-time', '2026-10-10T12:00:00.123Z',

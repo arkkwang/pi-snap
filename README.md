@@ -19,16 +19,17 @@ Requires Python 3.10+. The npm launcher also requires Node.js 22.19+ and does no
 ```bash
 npm install -g @arkkwang/pi-snap
 pi-snap                              # List recent sessions
-pi-snap --list-views                 # Show both views and their defaults
-pi-snap SESSION --view story         # Read the dialogue mainline, full-length bodies
+pi-snap --list-views                 # Show views and their defaults
+pi-snap SESSION                      # Dialogue mainline (story, the default view)
 pi-snap SESSION --view trace         # Dialogue, call requests, recommendations
+pi-snap SESSION --view full          # Unfiltered content on the current branch
+pi-snap SESSION --view full --all-branches   # Everything, abandoned branches included
 pi-snap SESSION --list-types         # Actual tag paths + copyable selectors
-pi-snap SESSION                      # Full compact display (no view)
 pi-snap SESSION --only user,assistant --exclude thinking,image
 pi-snap SESSION --view trace --max-chars 500 --tail 20
 pi-snap SESSION 128                  # Complete individual record
 pi-snap SESSION 128 --json           # That record's original JSON
-pi-snap SESSION --view story --json  # Current view as structured JSON
+pi-snap SESSION --json               # Current view as structured JSON
 ```
 
 `SESSION` accepts a session ID prefix, filename prefix, or JSONL path. Sessions default to `~/.pi/agent/sessions`; override with `--session-dir PATH`. Run source with `python3 snap.py` or `bash pi-snap`. Set `PI_SNAP_PYTHON` to choose Python for the npm launcher.
@@ -45,14 +46,15 @@ pi-snap SESSION --view story --json  # Current view as structured JSON
 
 ## Views and filters
 
-`--view story|trace` selects a view; without `--view` everything is displayed. Views are option bundles — the same selectors, filtering, and renderer as everywhere else:
+`--view` selects a view; `story` is the default, and `--view full` restores unfiltered display. Views only filter content and always start from the current branch — widening the record range to abandoned branches is `--all-branches`'s job, and the two axes compose. Views are option bundles — the same selectors, filtering, and renderer as everywhere else:
 
 | View | Keeps | Hides | Body length |
 | --- | --- | --- | --- |
 | `story` | real user and assistant prose, including text written before a call | thinking, tool calls/results, images, capability recommendations (`capability-prefetch`), records left without a body | `0` (unlimited) |
 | `trace` | dialogue, call requests, behaviour recommendations and warnings | thinking, tool results, image data | `300` |
+| `full` | everything on the current branch: thinking, calls, results, images | nothing | `300` |
 
-- `story` keeps mid-conversation user corrections and generates no summaries. Its empty-shell suppression is part of the view: a message whose every content part was filtered out disappears entirely. Without `--view`, custom `--only`/`--exclude` keep their current behavior — filtered envelopes still display as `content=[]` rows.
+- `story` keeps mid-conversation user corrections and generates no summaries. Its empty-shell suppression is part of the view: a message whose every content part was filtered out — or whose surviving parts are all blank text, the whitespace placeholder APIs emit on prose-less tool-call turns — disappears entirely. With `--view full`, filtered envelopes still display as `content=[]` rows.
 - Explicit `--only` replaces the view's inclusion list, `--exclude` appends to its exclusions (exclusion wins), and `--max-chars` overrides its length default.
 - `pi-snap --list-views` (no session needed) shows each view's purpose, what it hides, and its selector defaults; views are defined once in `VIEWS`.
 
@@ -87,22 +89,22 @@ $.message.content[].type                       type:toolCall
 $.details.prefetch.rounds[].messages[].role    role:toolResult
 ```
 
-Array positions collapse to `[]`; identical path+selector pairs are listed once. Discovery runs on the current branch (or `--all`) and supports `--since`/`--before`/`--since-time`/`--before-time`, always before any view or filter selection — types a view hides stay discoverable. It combines with nothing else (views, filters, length, `--tail`, entry, `--json`, `--fork`) and fails with a clear error. Discovery reads structure only: strings are never parsed as nested JSON and prose never becomes an event. Unknown plugin fields are listed without interpretation.
+Array positions collapse to `[]`; identical path+selector pairs are listed once. Discovery runs on the current branch (or `--all-branches`) and supports `--since`/`--before`/`--since-time`/`--before-time`, always before any view or filter selection — types a view hides stay discoverable. It combines with nothing else (views, filters, length, `--tail`, entry, `--json`, `--fork`) and fails with a clear error. Discovery reads structure only: strings are never parsed as nested JSON and prose never becomes an event. Unknown plugin fields are listed without interpretation.
 
 ## Navigation and timing
 
 ```bash
 pi-snap SESSION --since 128 --before 160
 pi-snap SESSION --since-time 2026-10-13T08:00:00+08:00 --before-time 2026-10-13T08:05:00+08:00
-pi-snap SESSION --all
+pi-snap SESSION --all-branches
 ```
 
 - Details, ranges, and fork exports accept a number or original ID/unique prefix. Integers mean record numbers; use `id:0532` for a numeric original ID.
-- Default selection follows `parentId` from the file's last record and includes the session header. `--all` keeps file order and marks other branches with `~`; it cannot be combined with record ranges.
+- Default selection follows `parentId` from the file's last record and includes the session header. `--all-branches` keeps file order and marks other branches with `~`; it cannot be combined with record ranges. It only widens the record range — content filtering stays with the view (`--view full --all-branches` shows everything).
 - Ranges include the start and exclude the end. Record bounds are resolved before reordering and filtering; time bounds require a timezone. Invalid, ambiguous, duplicate, off-branch, or reversed bounds fail.
 - `--tail N` selects the last N source records after filtering, not output lines. Entry details retain full text and every field, reject filtering/length options, and support `--json` for the raw record.
 - Ordinary messages prefer their own timestamp, falling back to the Pi entry timestamp when absent. Preparation uses actual request/result times in `details.prefetch.rounds[].messages`, never substituting outer persistence time. Full precision and persistence time remain in details.
-- Delayed preparation moves earlier only with complete, consistent timing and a known ancestral lower bound, without crossing user/system, context, or record-window boundaries. Numbers may therefore locally decrease. `--all` never reorders. A time-window match on any batch event retains its source record; unknown times cannot match and produce a warning, while conflicting times do not establish order.
+- Delayed preparation moves earlier only with complete, consistent timing and a known ancestral lower bound, without crossing user/system, context, or record-window boundaries. Numbers may therefore locally decrease. `--all-branches` never reorders. A time-window match on any batch event retains its source record; unknown times cannot match and produce a warning, while conflicting times do not establish order.
 
 ## Fork a session
 
@@ -117,7 +119,7 @@ Export cannot be combined with views, filters, ranges, length, or `--json`. Malf
 
 ## Notes and tests
 
-- Default type selection includes thinking, tool results, and images. The old `--trace` and `--preset` flags are removed; unknown options fail with argparse's standard error. Use `--view` or explicit filters.
+- The default view is `story`; `--view full` restores unfiltered display. The old `--trace`, `--preset`, and `--all` flags are removed; unknown options fail with argparse's standard error. Use `--view` or explicit filters.
 - The entire file is read before filtering; `--tail` does not reduce reading, and per-line limits are not a total output cap. Inspection warns and skips invalid lines; export rejects them.
 - Generic display cannot automatically interpret future branch, timing, or resume protocols. Logs may contain credentials. Unsaved content cannot be recovered, and missing results prove neither execution nor cancellation.
 

@@ -47,7 +47,7 @@ const fixture = () => [
 test('default compact output preserves content and unknown types but not known message metadata', () => {
   const entries = fixture();
   entries.push(msg('custom-role', { role: 'future-role', content: 'FUTURE ROLE' }));
-  const out = output(entries);
+  const out = output(entries, ['--view', 'full']);
   for (const text of ['THOUGHT', 'PAYLOAD', 'DATA', 'FUTURE BLOCK', 'RESULT BODY', 'IMAGE DATA',
     'DIAGNOSTIC ERROR', 'configuredOptions', 'effectiveOptions', 'FUTURE ROLE', 'aborted', 'isError=false']) {
     assert.ok(out.includes(text), text);
@@ -66,7 +66,7 @@ test('views equal ordinary filters; story defaults to unlimited bodies, trace to
       ['--only', 'role:user,role:assistant',
        '--exclude', 'type:thinking,type:toolCall,role:toolResult,type:image,customType:capability-prefetch', '--max-chars', '0']],
     ['trace', ['--view', 'trace'],
-      ['--only', 'role:user,role:assistant,type:toolCall,customType:capability-prefetch,customType:capability-trajectory-warning',
+      ['--view', 'full', '--only', 'role:user,role:assistant,type:toolCall,customType:capability-prefetch,customType:capability-trajectory-warning',
        '--exclude', 'type:thinking,role:toolResult,type:image']],
   ];
   for (const [name, view, plain] of bundles) {
@@ -98,16 +98,16 @@ test('explicit only replaces view inclusion; view excludes still apply', () => {
   // A view's exclusions stay appended: replacing inclusion cannot resurrect them.
   assert.match(output(entries, ['--view', 'trace', '--only', 'role:toolResult']), /无可显示记录/);
   assert.match(output(entries, ['--view', 'story', '--only', 'type:toolCall']), /无可显示记录/);
-  const out = output(entries, ['--only', 'role:toolResult', '--exclude', 'image']);
+  const out = output(entries, ['--view', 'full', '--only', 'role:toolResult', '--exclude', 'image']);
   assert.ok(out.includes('RESULT BODY'));
   for (const omit of ['REQUEST', 'RESPONSE', 'IMAGE DATA']) assert.ok(!out.includes(omit));
-  assert.equal(out, output(entries, ['--only', 'role:toolResult', '--exclude', 'thinking,toolCall,image']));
+  assert.equal(out, output(entries, ['--view', 'full', '--only', 'role:toolResult', '--exclude', 'thinking,toolCall,image']));
   assert.ok(!rows(output(entries, ['--exclude', 'role:assistant'])).some(line => /^\[   3\]/.test(line)));
 });
 
 test('recursive selection keeps call arguments not unrelated siblings; repeat/comma options agree', () => {
   const entries = fixture();
-  const out = output(entries, ['--only', 'type:toolCall']);
+  const out = output(entries, ['--view', 'full', '--only', 'type:toolCall']);
   for (const keep of ['[   3]', 'type:message > role:assistant > type:toolCall] → delegate', 'task=work',
     'content=PAYLOAD', 'model=model-name', 'DATA']) {
     assert.ok(out.includes(keep), keep);
@@ -122,8 +122,8 @@ test('row-body limits are independent of navigation and raw detail', () => {
   const long = '中文'.repeat(500);
   const entries = [msg('long-record-id', { role: 'assistant', content: [call('new-tool', { task: long, content: long })] })];
   assert.ok(!output(entries).includes(long));
-  assert.ok(output(entries, ['--max-chars', '0']).includes(long));
-  const line = rows(output(entries, ['--only', 'toolCall', '--max-chars', '10']))[0];
+  assert.ok(output(entries, ['--view', 'full', '--max-chars', '0']).includes(long));
+  const line = rows(output(entries, ['--view', 'full', '--only', 'toolCall', '--max-chars', '10']))[0];
   assert.match(line, /^\[   1\] --:--:-- \[type:message > role:assistant > type:toolCall\] → new-tool …\(\+\d+c\)$/);
   assert.equal((line.match(/…\(/g) || []).length, 1);
   assert.deepEqual(JSON.parse(output(entries, ['1', '--json'])), sourceRows(entries)[0]);
@@ -139,7 +139,7 @@ test('prefetch splits readable recommendation and execution rows with one source
         { role: 'toolResult', toolCallId: 'call', toolName: 'bash', isError: false, content: 'HOST RESULT' },
       ] }] },
     } };
-  const out = output([host], ['--max-chars', '0']);
+  const out = output([host], ['--view', 'full', '--max-chars', '0']);
   for (const keep of ['RECOMMENDATION', 'FUTURE HOST', 'SUGGESTION', 'HOST PROSE', 'actual-command', 'HOST RESULT']) {
     assert.ok(out.includes(keep), keep);
   }

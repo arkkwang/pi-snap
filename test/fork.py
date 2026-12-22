@@ -127,7 +127,7 @@ class ForkTests(unittest.TestCase):
                 self.assertNotIn("Traceback", result.stderr)
 
     def test_incompatible_arguments(self):
-        for flags in (("--json",), ("--all",), ("--tail", "2")):
+        for flags in (("--json",), ("--all-branches",), ("--tail", "2")):
             self.assertEqual(self.run_cli("user", *flags).returncode, 2)
         for args in (("--fork", str(self.output)), (str(self.source), "--fork", str(self.output))):
             result = subprocess.run([sys.executable, str(ROOT / "snap.py"), *args], capture_output=True)
